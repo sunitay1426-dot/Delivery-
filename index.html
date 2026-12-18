@@ -128,7 +128,7 @@ small{color:var(--mute);display:block}a{color:var(--blue)}
 const cfg=typeof FIREBASE_CONFIG!=="undefined"?FIREBASE_CONFIG:null;
 let gReady=false;
 const loadJs=src=>new Promise((ok,no)=>{const n=document.createElement("script");n.src=src;n.onload=ok;n.onerror=no;document.head.appendChild(n)});
-if(cfg)(async()=>{try{const base="https://www.gstatic.com/firebasejs/10.12.2/";await loadJs(base+"firebase-app-compat.js");await loadJs(base+"firebase-auth-compat.js");firebase.initializeApp(cfg);gReady=true}catch(e){}})();
+const fbLoad=cfg?(async()=>{try{const base="https://www.gstatic.com/firebasejs/10.12.2/";await loadJs(base+"firebase-app-compat.js");await loadJs(base+"firebase-auth-compat.js");await loadJs(base+"firebase-firestore-compat.js");firebase.initializeApp(cfg);gReady=true;return firebase.firestore()}catch(e){return null}})():Promise.resolve(null);
 async function gmail(){
   if(!cfg)throw new Error("Gmail login is not set up yet. Add your Firebase details in config.js.");
   if(!gReady)throw new Error("Gmail login is still loading. Try again in a moment.");
@@ -561,6 +561,7 @@ $("save").onclick=async()=>{
 (async()=>{
   const use=async n=>{try{return window.claude?await window.claude.use(n):null}catch(e){return null}};
   db=await use("db");
+  if(!db)db=await fbLoad;
   const user=await use("user");
   try{admin=false}catch(e){}
   const saved=local.get("session");
