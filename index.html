@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0872a6">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Water Can Delivery</title>
 <meta name="claude:search" content="A 20L water can delivery tracker. A vendor logs in with a Vendor ID, keeps a profile, and records location, can count and a live camera photo. Vendors log in with an admin-given Vendor ID. An admin approves or rejects each entry with a reason, sees which vendors delivered or did not, and downloads a vendor-wise report with payment.">
 <style>
@@ -103,7 +105,11 @@ small{color:var(--mute);display:block}a{color:var(--blue)}
 <div id="fbar" class="card">
 <label>Search (name, ID, place)<input id="aSearch" placeholder="Search…"></label>
 <div class="row" id="dates"><label>From<input id="aFrom" type="date"></label><label>To<input id="aTo" type="date"></label></div>
-<div id="rateBox" hidden><label>Rate per can (₹)<input id="aRate" type="number" min="0" step="0.5"></label><button id="csv">⬇ Download CSV</button></div>
+<div id="rateBox" hidden>
+<div class="row"><button id="mThis" class="alt">This month</button><button id="mLast" class="alt">Last month</button></div>
+<label>Rate per can (₹)<input id="aRate" type="number" min="0" step="0.5"></label>
+<div class="row"><button id="xlsx">⬇ Download Excel</button><button id="csv" class="alt">CSV</button></div>
+</div>
 </div>
 <div id="addV" class="card" hidden>
 <strong>➕ Add vendor</strong>
@@ -116,6 +122,8 @@ small{color:var(--mute);display:block}a{color:var(--blue)}
 <button id="aOut" class="alt" style="margin-top:16px">Log out</button>
 </div>
 </main>
+<script src="config.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const cfg=typeof FIREBASE_CONFIG!=="undefined"?FIREBASE_CONFIG:null;
 let gReady=false;
@@ -306,12 +314,13 @@ function aTab(h){
   $("aprofile").hidden=!p;$("adata").hidden=p;$("vbar").hidden=!aVend;$("addV").hidden=!aVend;$("dates").hidden=aVend;$("rateBox").hidden=!aRep;
   if(aVend&&!$("vDate").value){const n=new Date();$("vDate").value=n.getFullYear()+"-"+String(n.getMonth()+1).padStart(2,"0")+"-"+String(n.getDate()).padStart(2,"0")}
   $("aA").className=h===false?"":"alt";$("aH").className=aHist?"":"alt";$("aV").className=aVend?"":"alt";$("aR").className=aRep?"":"alt";$("aP").className=p?"":"alt";
+  if(aRep&&!$("aFrom").value&&!$("aTo").value)monthRange(0);
   $("amsg").textContent="";renderAdmin();
 }
 $("vDate").onchange=renderAdmin;$("aR").onclick=()=>aTab("r");
 $("aSearch").oninput=renderAdmin;$("aFrom").onchange=renderAdmin;$("aTo").onchange=renderAdmin;
 $("aRate").oninput=()=>{aProf.rate=$("aRate").value;local.set("adminProfile",aProf);renderAdmin()};
-$("csv").onclick=downloadCsv;
+$("csv").onclick=downloadCsv;$("xlsx").onclick=downloadXlsx;$("mThis").onclick=()=>{monthRange(0);renderAdmin()};$("mLast").onclick=()=>{monthRange(-1);renderAdmin()};
 $("aV").onclick=()=>aTab("v");$("aA").onclick=()=>aTab(false);$("aH").onclick=()=>aTab(true);$("aP").onclick=()=>aTab("p");
 $("aSave").onclick=()=>{
   aProf={...aProf,name:$("aname").value.trim(),biz:$("abiz").value.trim(),addr:$("aaddr").value.trim()};
@@ -448,13 +457,47 @@ function renderReport(){
     el("strong","Amount: ₹"+r.amt,c);
   });
 }
+const dstr=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+function monthRange(off){const n=new Date();$("aFrom").value=dstr(new Date(n.getFullYear(),n.getMonth()+off,1));$("aTo").value=dstr(new Date(n.getFullYear(),n.getMonth()+off+1,0))}
+async function saveFile(name,data,mime){
+  if(window.claude&&claude.use){
+    let dl=null;try{dl=await claude.use("downloads")}catch(e){}
+    if(!dl){$("amsg").textContent="Download works only for the admin who owns this page, signed in to Claude.";return}
+    try{await dl.save({filename:name,data});$("amsg").textContent="Saved: "+name}
+    catch(e){$("amsg").textContent=e&&e.code==="declined"?"Download cancelled.":"Could not save the file on this device. Open the page in a browser or on a computer."}
+    return;
+  }
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:mime}));a.download=name;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  $("amsg").textContent="Saved: "+name;
+}
 function downloadCsv(){
   const safe=v=>{let t=String(v==null?"":v);if(/^[=+\-@]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
   const head=["Vendor","Vendor ID","Deliveries","Approved","Rejected","Pending","Approved cans","Empty cans","Rate per can","Amount"];
   const lines=[head].concat(reportRows().map(r=>[r.name,r.phone,r.n,r.ok,r.no,r.wait,r.cans,r.empties,r.rate,r.amt]));
-  const blob=new Blob(["\ufeff"+lines.map(l=>l.map(safe).join(",")).join("\r\n")],{type:"text/csv"});
-  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="vendor-report-"+new Date().toISOString().slice(0,10)+".csv";
-  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  saveFile("vendor-report-"+($("aFrom").value||dstr(new Date()))+".csv","\ufeff"+lines.map(l=>l.map(safe).join(",")).join("\r\n"),"text/csv");
+}
+function downloadXlsx(){
+  if(typeof XLSX==="undefined"){$("amsg").textContent="Excel library did not load. Check the internet and refresh, or use CSV.";return}
+  const [t0,t1]=range(),rate=parseFloat($("aRate").value)||0,rows=reportRows();
+  const from=$("aFrom").value||"start",to=$("aTo").value||dstr(new Date());
+  const aoa=[["Water Can Delivery - Monthly report"],["Period",from+" to "+to],["Rate per can (₹)",rate],[],
+    ["Vendor","Vendor ID","Deliveries","Approved","Rejected","Pending","Approved cans","Empty cans","Rate per can (₹)","Amount (₹)"]];
+  rows.forEach((r,i)=>aoa.push([r.name||"",r.phone,r.n,r.ok,r.no,r.wait,r.cans,r.empties,r.rate,{t:"n",v:r.amt,f:"G"+(i+6)+"*I"+(i+6)}]));
+  const last=5+rows.length,tot=k=>rows.reduce((n,r)=>n+r[k],0);
+  aoa.push(["TOTAL","",...["n","ok","no","wait","cans","empties"].map((k,j)=>({t:"n",v:tot(k),f:"SUM("+"CDEFGH"[j]+"6:"+"CDEFGH"[j]+last+")"})),"",{t:"n",v:rows.reduce((n,r)=>n+r.amt,0),f:"SUM(J6:J"+last+")"}]);
+  const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:22},{wch:14},{wch:11},{wch:10},{wch:10},{wch:10},{wch:14},{wch:12},{wch:16},{wch:12}];
+  const dl=allDeliveries().filter(d=>d.time>=t0&&d.time<t1&&matchQ([d.vendor,d.phone,d.place].join(" "))).sort((a,b)=>a.time-b.time);
+  const da=[["Date","Time","Vendor","Vendor ID","Delivery location","Cans delivered","Empty cans","Status","Reason","Flag","Map link"]];
+  dl.forEach(d=>{const t=new Date(d.time);da.push([t.toLocaleDateString("en-IN"),t.toLocaleTimeString("en-IN"),d.vendor||"",d.phone,d.place||"",d.given,d.back,d.status,d.reason||"",d.flag||"",d.geo?"https://www.google.com/maps?q="+Number(d.geo.lat)+","+Number(d.geo.lng):"No GPS"])});
+  const wd=XLSX.utils.aoa_to_sheet(da);wd["!cols"]=[{wch:12},{wch:12},{wch:18},{wch:14},{wch:28},{wch:14},{wch:11},{wch:11},{wch:24},{wch:30},{wch:40}];
+  const vs=(db?vendorsDb:(local.get("vendors")||[])).filter(v=>!v.removed);
+  const va=[["Vendor ID","Name","Address","Last login"]].concat(vs.map(v=>[v.phone,v.name||"",v.address||"",v.seen?new Date(v.seen).toLocaleString("en-IN"):""]));
+  const wv=XLSX.utils.aoa_to_sheet(va);wv["!cols"]=[{wch:14},{wch:20},{wch:30},{wch:22}];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,"Summary");XLSX.utils.book_append_sheet(wb,wd,"Deliveries");XLSX.utils.book_append_sheet(wb,wv,"Vendors");
+  const out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
+  saveFile("water-can-report-"+from+"-to-"+to+".xlsx",out,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 }
 addEventListener("storage",renderAdmin);
 $("gbtn").onclick=async()=>{
@@ -532,6 +575,7 @@ $("save").onclick=async()=>{
   else{items=local.get("deliveries")||[];render()}
   if(db)db.collection("vendors").onSnapshot(s=>{vendorsDb=s.docs.map(x=>x.data());renderAdmin()},()=>{});
 })();
+if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 </script>
 </body>
 </html>
